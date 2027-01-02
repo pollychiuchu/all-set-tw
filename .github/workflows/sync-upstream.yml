@@ -1,46 +1,40 @@
-name: Sync Latest Version
+name: Sync Upstream
 
 on:
   schedule:
-    # GitHub Actions 使用 UTC；台灣時間每天 04:15 執行。
-    - cron: "15 20 * * *"
+    - cron: '0 0 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
-concurrency:
-  group: sync-upstream
-  cancel-in-progress: false
-
 jobs:
   sync:
-    # 官方 repository 不需要同步自己；Deploy to Cloudflare 建立的副本才會執行。
-    if: github.repository != 'TedLin1993/taiwan-fin-hub' && github.repository != 'TedLin1993/all-set-tw'
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout deployed repository
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
-      - name: Sync upstream main safely
-        shell: bash
+      - name: Pull and merge upstream changes
         run: |
-          set -euo pipefail
-
-          git config user.name "taiwan-fin-hub-updater"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          updater="scripts/sync-upstream.mjs"
-          if [ ! -f "$updater" ]; then
-            # 舊版 Cloudflare 部署 repo 尚未包含 updater script；只下載至 runner 暫存目錄。
-            updater="$RUNNER_TEMP/sync-upstream.mjs"
-            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-              "https://raw.githubusercontent.com/TedLin1993/all-set-tw/main/scripts/sync-upstream.mjs" \
-              --output "$updater"
-          fi
-
-          node "$updater"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          OLD_HEAD=$(git rev-parse HEAD)
+          git remote add upstream https://github.com/TedLin1993/all-set-tw.git
+          git fetch upstream
+          git reset --hard upstream/main
+          git rm -rf .github/workflows/
+          git checkout "$OLD_HEAD" -- .github/workflows/
+          node -e '
+            const fs = require("fs");
+            if (fs.existsSync("wrangler.toml")) {
+              let content = fs.readFileSync("wrangler.toml", "utf8");
+              content = content.replace(/\[\[browser\]\][\s\S]*?(?=\n\[|$)/g, "");
+              fs.writeFileSync("wrangler.toml", content);
+            }
+          '
+          git add -A
+          git commit -m "Sync upstream and keep free-plan wrangler config" --allow-empty
+          git push origin main --force
